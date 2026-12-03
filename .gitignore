@@ -1,0 +1,9 @@
+# Installer snapshot of the user's DSH profile (package.json, cordis.patch.yml)
+.backup/
+
+# Windows / editor noise
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
+node_modules/
