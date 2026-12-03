@@ -1,5 +1,13 @@
 # Peak hours для DeepSeek Harness
 
+[![GitHub](https://img.shields.io/badge/GitHub-dorogoff%2Fdsh--peak--hours-181717?logo=github)](https://github.com/dorogoff/dsh-peak-hours)
+
+> A tiny browser-only plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness):
+> a chip in the composer shows whether DeepSeek **peak** or **off-peak** pricing applies, with a
+> countdown to the next switch and a local-time tooltip. No network calls, no build step.
+> The schedule defaults to DeepSeek's published off-peak window (16:30–00:30 UTC) and is a few
+> constants at the top of `lib/client.js`.
+
 Маленький браузерный плагин для DSH: в панели композера (рядом с выбором модели) появляется
 чип, который показывает, действует ли сейчас **пиковый** или **непиковый (off-peak)** тариф
 DeepSeek, и сколько осталось до переключения. При наведении (или фокусе) — подсказка с окнами
