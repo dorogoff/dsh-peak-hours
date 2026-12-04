@@ -32,7 +32,9 @@ function loadPlugin() {
 	const reactStub = {
 		createElement: () => null,
 		useState: () => [new Date(0), () => {}],
+		useRef: () => ({ current: null }),
 		useEffect: () => {},
+		useLayoutEffect: () => {},
 	}
 	const primitivesStub = { Tag: () => null, Tooltip: () => null, IconClockOutlineRegular: () => null }
 	const exported = definition.factory((id) => {
@@ -74,73 +76,88 @@ check("package manifest declares a browser-only client entry", () => {
 	assert.ok(fs.existsSync(BUNDLE))
 })
 
-check("off-peak covers 16:30–00:30 UTC", () => {
-	const { isOffPeak } = plugin
-	assert.equal(isOffPeak(utc(2026, 11, 3, 0, 0)), true)
-	assert.equal(isOffPeak(utc(2026, 11, 3, 0, 29)), true)
-	assert.equal(isOffPeak(utc(2026, 11, 3, 0, 30)), false)
-	assert.equal(isOffPeak(utc(2026, 11, 3, 10, 0)), false)
-	assert.equal(isOffPeak(utc(2026, 11, 3, 16, 29)), false)
+check("weekday peak is 01:00–04:00 and 06:00–10:00 UTC", () => {
+	const { isOffPeak, isPeak } = plugin
+	// 2026-12-03 is Thursday and not a holiday
+	assert.equal(isPeak(utc(2026, 11, 3, 0, 59)), false)
+	assert.equal(isOffPeak(utc(2026, 11, 3, 1, 0)), false)
+	assert.equal(isPeak(utc(2026, 11, 3, 3, 59)), true)
+	assert.equal(isPeak(utc(2026, 11, 3, 4, 0)), false)
+	assert.equal(isPeak(utc(2026, 11, 3, 5, 59)), false)
+	assert.equal(isPeak(utc(2026, 11, 3, 6, 0)), true)
+	assert.equal(isPeak(utc(2026, 11, 3, 9, 59)), true)
+	assert.equal(isOffPeak(utc(2026, 11, 3, 10, 0)), true)
 	assert.equal(isOffPeak(utc(2026, 11, 3, 16, 30)), true)
 	assert.equal(isOffPeak(utc(2026, 11, 3, 23, 59)), true)
 })
 
-check("one UTC day spends exactly 8h off-peak and switches twice", () => {
-	const { isOffPeak } = plugin
-	let offPeakMinutes = 0
+check("weekends and chinese public holidays are off-peak all day", () => {
+	const { isPeak, isChinesePublicHoliday } = plugin
+	// saturday
+	assert.equal(isPeak(utc(2026, 11, 5, 1, 0)), false)
+	assert.equal(isPeak(utc(2026, 11, 5, 8, 0)), false)
+	// 2026-01-04 is a sunday makeup workday in china; weekends stay off-peak
+	assert.equal(isChinesePublicHoliday(utc(2026, 0, 4, 2, 0)), false)
+	assert.equal(isPeak(utc(2026, 0, 4, 2, 0)), false)
+	// weekday holidays: 2026-01-02 friday, 2026-02-16 monday, 2027-06-09 wednesday
+	for (const at of [utc(2026, 0, 2, 1, 0), utc(2026, 1, 16, 7, 0), utc(2027, 5, 9, 6, 0)]) {
+		assert.equal(isChinesePublicHoliday(at), true)
+		assert.equal(isPeak(at), false)
+	}
+	// first weekday after spring festival 2026 (tuesday 2026-02-24) is peak again
+	assert.equal(isPeak(utc(2026, 1, 24, 1, 0)), true)
+})
+
+check("one ordinary weekday spends exactly 7h at peak and switches four times", () => {
+	const { isPeak } = plugin
+	let peakMinutes = 0
 	let switches = 0
-	let previous = isOffPeak(utc(2026, 11, 3, 0, 0))
+	let previous = isPeak(utc(2026, 11, 3, 0, 0))
 	for (let minute = 0; minute < 24 * 60; minute += 1) {
-		const current = isOffPeak(utc(2026, 11, 3, Math.floor(minute / 60), minute % 60))
-		if (current) offPeakMinutes += 1
+		const current = isPeak(utc(2026, 11, 3, Math.floor(minute / 60), minute % 60))
+		if (current) peakMinutes += 1
 		if (current !== previous) switches += 1
 		previous = current
 	}
-	assert.equal(offPeakMinutes, 8 * 60)
-	assert.equal(switches, 2)
+	assert.equal(peakMinutes, 7 * 60)
+	assert.equal(switches, 4)
 })
 
-check("next transition from off-peak before midnight", () => {
+check("next transition walks the two windows and the weekend", () => {
 	const { nextTransition } = plugin
-	const now = utc(2026, 11, 3, 23, 0)
-	const next = nextTransition(now)
-	assert.equal(next.offPeak, false, "switches back to peak")
-	assert.equal(next.at.toISOString(), utc(2026, 11, 4, 0, 30).toISOString())
-	assert.equal(minutes(now, next.at), 90)
+	const beforeFirst = nextTransition(utc(2026, 11, 3, 0, 30))
+	assert.equal(beforeFirst.offPeak, false)
+	assert.equal(beforeFirst.at.toISOString(), utc(2026, 11, 3, 1, 0).toISOString())
+	assert.equal(minutes(utc(2026, 11, 3, 0, 30), beforeFirst.at), 30)
+
+	const firstEnd = nextTransition(utc(2026, 11, 3, 1, 0))
+	assert.equal(firstEnd.offPeak, true)
+	assert.equal(firstEnd.at.toISOString(), utc(2026, 11, 3, 4, 0).toISOString())
+
+	const gap = nextTransition(utc(2026, 11, 3, 4, 0))
+	assert.equal(gap.offPeak, false)
+	assert.equal(gap.at.toISOString(), utc(2026, 11, 3, 6, 0).toISOString())
+
+	const secondEnd = nextTransition(utc(2026, 11, 3, 9, 0))
+	assert.equal(secondEnd.offPeak, true)
+	assert.equal(secondEnd.at.toISOString(), utc(2026, 11, 3, 10, 0).toISOString())
+
+	// friday 2026-12-04 10:00 utc → monday 2026-12-07 01:00 utc
+	const weekend = nextTransition(utc(2026, 11, 4, 10, 0))
+	assert.equal(weekend.offPeak, false)
+	assert.equal(weekend.at.toISOString(), utc(2026, 11, 7, 1, 0).toISOString())
+	assert.equal(minutes(utc(2026, 11, 4, 10, 0), weekend.at), 63 * 60)
 })
 
-check("next transition from off-peak after midnight", () => {
+check("next transition skips a chinese public holiday in full", () => {
 	const { nextTransition } = plugin
-	const now = utc(2026, 11, 3, 0, 10)
-	const next = nextTransition(now)
+	// friday 2026-02-13 10:00 utc, then spring festival through monday 2026-02-23
+	const next = nextTransition(utc(2026, 1, 13, 10, 0))
 	assert.equal(next.offPeak, false)
-	assert.equal(next.at.toISOString(), utc(2026, 11, 3, 0, 30).toISOString())
-	assert.equal(minutes(now, next.at), 20)
-})
-
-check("next transition from peak", () => {
-	const { nextTransition } = plugin
-	const now = utc(2026, 11, 3, 10, 0)
-	const next = nextTransition(now)
-	assert.equal(next.offPeak, true)
-	assert.equal(next.at.toISOString(), utc(2026, 11, 3, 16, 30).toISOString())
-	assert.equal(minutes(now, next.at), 390)
-})
-
-check("next transition from the first peak minute", () => {
-	const { nextTransition } = plugin
-	const now = utc(2026, 11, 3, 0, 30)
-	const next = nextTransition(now)
-	assert.equal(next.offPeak, true)
-	assert.equal(next.at.toISOString(), utc(2026, 11, 3, 16, 30).toISOString())
-})
-
-check("next transition from the first off-peak minute", () => {
-	const { nextTransition } = plugin
-	const now = utc(2026, 11, 3, 16, 30)
-	const next = nextTransition(now)
-	assert.equal(next.offPeak, false)
-	assert.equal(next.at.toISOString(), utc(2026, 11, 4, 0, 30).toISOString())
+	assert.equal(next.at.toISOString(), utc(2026, 1, 24, 1, 0).toISOString())
+	// wednesday 2026-09-30 10:00 utc, national day through wednesday 2026-10-07
+	const national = nextTransition(utc(2026, 8, 30, 10, 0))
+	assert.equal(national.at.toISOString(), utc(2026, 9, 8, 1, 0).toISOString())
 })
 
 check("countdown formatting", () => {
@@ -153,17 +170,24 @@ check("countdown formatting", () => {
 	assert.equal(formatSpan(7.5 * 3_600_000), "7h 30m")
 })
 
-check("the countdown never exceeds the active window", () => {
-	const { isOffPeak, nextTransition, OFF_PEAK_START_UTC_MINUTES, OFF_PEAK_END_UTC_MINUTES } = plugin
-	assert.equal(OFF_PEAK_START_UTC_MINUTES, 990)
-	assert.equal(OFF_PEAK_END_UTC_MINUTES, 30)
+check("the countdown stays inside the active window", () => {
+	const { isOffPeak, nextTransition, PEAK_WINDOWS_UTC, OFF_PEAK_DISCOUNT } = plugin
+	assert.deepEqual(JSON.parse(JSON.stringify(PEAK_WINDOWS_UTC)), [[60, 240], [360, 600]])
+	assert.equal(OFF_PEAK_DISCOUNT, "50%")
+	// ordinary thursday, plus the friday evening that waits out the weekend
+	const samples = []
 	for (let minute = 0; minute < 24 * 60; minute += 5) {
-		const now = utc(2026, 11, 3, Math.floor(minute / 60), minute % 60)
+		samples.push(utc(2026, 11, 3, Math.floor(minute / 60), minute % 60))
+	}
+	samples.push(utc(2026, 11, 4, 12, 0))
+	samples.push(utc(2026, 1, 13, 10, 0))
+	for (const now of samples) {
 		const next = nextTransition(now)
 		const span = minutes(now, next.at)
-		const ceiling = isOffPeak(now) ? 8 * 60 : 16 * 60
-		assert.ok(span > 0 && span <= ceiling, `span ${span} out of bounds at minute ${minute}`)
-		assert.equal(next.offPeak, !isOffPeak(now), `transition direction at minute ${minute}`)
+		const ceiling = isOffPeak(now) ? 12 * 24 * 60 : 4 * 60
+		assert.ok(span > 0 && span <= ceiling, `span ${span} out of bounds at ${now.toISOString()}`)
+		assert.equal(next.offPeak, !isOffPeak(now), `transition direction at ${now.toISOString()}`)
+		assert.equal(isOffPeak(next.at), next.offPeak, `boundary state at ${next.at.toISOString()}`)
 	}
 })
 
